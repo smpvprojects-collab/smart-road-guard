@@ -1,0 +1,120 @@
+{
+  "entities": {
+    "HazardReport": {
+      "title": "HazardReport",
+      "description": "A crowdsourced or AI-detected road hazard record with GPS coordinates and verification state. Contains no PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["pothole", "water_pothole", "speed_breaker", "road_damage"] },
+        "severity": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
+        "status": { "type": "string", "enum": ["pending", "verified", "fixed"] },
+        "title": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 600 },
+        "area": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "roadName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "source": { "type": "string", "enum": ["manual", "ai_camera", "sensor_demo"] },
+        "aiConfidence": { "type": "number" },
+        "aiSummary": { "type": "string", "maxLength": 300 },
+        "verificationCount": { "type": "integer" },
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reporterLabel": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "type",
+        "severity",
+        "status",
+        "title",
+        "description",
+        "area",
+        "roadName",
+        "lat",
+        "lng",
+        "source",
+        "aiConfidence",
+        "aiSummary",
+        "verificationCount",
+        "reporterId",
+        "reporterLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HazardVerification": {
+      "title": "HazardVerification",
+      "description": "One-per-user receipt confirming an existing road hazard.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "hazardId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "note": { "type": "string", "maxLength": 240 },
+        "confirmedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "hazardId", "note", "confirmedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Non-PII public profile and contribution metrics for a RoadGuard user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "role": { "type": "string", "enum": ["user", "contributor", "admin"] },
+        "reportsCount": { "type": "integer" },
+        "verificationsCount": { "type": "integer" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "reportsCount", "verificationsCount", "joinedAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document storing user email, readable only by owner or admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Existence document granting administrator RBAC privilege.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedAt"]
+    }
+  },
+  "firestore": {
+    "/hazards/{hazardId}": {
+      "schema": { "$ref": "#/entities/HazardReport" },
+      "description": "Public road hazard map records (no PII)."
+    },
+    "/hazards/{hazardId}/verifications/{uid}": {
+      "schema": { "$ref": "#/entities/HazardVerification" },
+      "description": "Per-user community confirmation receipts for deduplication and 5-report high-confidence promotion."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Non-PII contributor profile and role metadata."
+    },
+    "/users/{uid}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated user PII (email), strictly restricted to owner or admin."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Server/admin-managed admin allowlist."
+    }
+  }
+}

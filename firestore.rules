@@ -1,0 +1,270 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Read-only startup connectivity probe
+    match /test/connection {
+      allow get: if true;
+      allow write: if false;
+    }
+
+    // Shared hardened helper primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'smpvprojects@gmail.com'
+      );
+    }
+
+    function isValidTimestamp(val) {
+      return val is timestamp && val == request.time;
+    }
+
+    // Validation Blueprint: HazardReport (matching firebase-blueprint.json verbatim)
+    function isValidHazard(data) {
+      return data.keys().hasAll([
+          'id', 'type', 'severity', 'status', 'title', 'description',
+          'area', 'roadName', 'lat', 'lng', 'source', 'aiConfidence',
+          'aiSummary', 'verificationCount', 'reporterId', 'reporterLabel',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'type', 'severity', 'status', 'title', 'description',
+          'area', 'roadName', 'lat', 'lng', 'photoUrl', 'source', 'aiConfidence',
+          'aiSummary', 'verificationCount', 'reporterId', 'reporterLabel',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.type in ['pothole', 'water_pothole', 'speed_breaker', 'road_damage']
+        && data.severity in ['low', 'medium', 'high', 'critical']
+        && data.status in ['pending', 'verified', 'fixed']
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 120
+        && data.description is string && data.description.size() <= 600
+        && data.area is string && data.area.size() >= 2 && data.area.size() <= 80
+        && data.roadName is string && data.roadName.size() >= 2 && data.roadName.size() <= 120
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500))
+        && data.source in ['manual', 'ai_camera', 'sensor_demo']
+        && data.aiConfidence is number && data.aiConfidence >= 0 && data.aiConfidence <= 100
+        && data.aiSummary is string && data.aiSummary.size() <= 300
+        && data.verificationCount is int && data.verificationCount >= 1 && data.verificationCount <= 10000
+        && data.reporterId is string && data.reporterId.size() >= 1 && data.reporterId.size() <= 128
+        && data.reporterLabel is string && data.reporterLabel.size() >= 2 && data.reporterLabel.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: HazardVerification
+    function isValidVerification(data) {
+      return data.keys().hasAll(['uid', 'hazardId', 'note', 'confirmedAt'])
+        && data.keys().hasOnly(['uid', 'hazardId', 'note', 'confirmedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.hazardId is string && data.hazardId.size() >= 1 && data.hazardId.size() <= 128 && data.hazardId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.note is string && data.note.size() <= 240
+        && data.confirmedAt is timestamp;
+    }
+
+    // Validation Blueprint: UserProfile (No PII)
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'reportsCount', 'verificationsCount', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'reportsCount', 'verificationsCount', 'joinedAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60
+        && data.role in ['user', 'contributor', 'admin']
+        && data.reportsCount is int && data.reportsCount >= 0 && data.reportsCount <= 100000
+        && data.verificationsCount is int && data.verificationsCount >= 0 && data.verificationsCount <= 100000
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: UserPrivateInfo (PII isolated)
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: AdminMarker
+    function isValidAdminMarker(data) {
+      return data.keys().hasAll(['uid', 'grantedAt'])
+        && data.keys().hasOnly(['uid', 'grantedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.grantedAt is timestamp;
+    }
+
+    // Public road hazards (no PII stored)
+    match /hazards/{hazardId} {
+      allow get: if isValidId(hazardId);
+      allow list: if resource.data.status in ['pending', 'verified', 'fixed'];
+
+      allow create: if isVerifiedUser()
+        && isValidId(hazardId)
+        && isValidHazard(incoming())
+        && incoming().id == hazardId
+        && incoming().reporterId == request.auth.uid
+        && isValidTimestamp(incoming().createdAt)
+        && isValidTimestamp(incoming().updatedAt)
+        && (
+          isAdmin() ||
+          (incoming().status == 'pending' && incoming().verificationCount == 1)
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(hazardId)
+        && isValidHazard(incoming())
+        && incoming().id == existing().id
+        && incoming().reporterId == existing().reporterId
+        && incoming().createdAt == existing().createdAt
+        && isValidTimestamp(incoming().updatedAt)
+        && (
+          // Admin full moderation (including fixing / re-opening / re-classifying)
+          isAdmin() ||
+          // Terminal state lock for non-admins
+          (existing().status != 'fixed' && (
+            // Action: Community verification (+1 count, auto-verify at >= 5)
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['verificationCount', 'status', 'updatedAt'])
+              && incoming().verificationCount == existing().verificationCount + 1
+              && (
+                incoming().status == existing().status ||
+                (existing().status == 'pending' && incoming().status == 'verified' && incoming().verificationCount >= 5)
+              )
+              && !exists(/databases/$(database)/documents/hazards/$(hazardId)/verifications/$(request.auth.uid))
+              && existsAfter(/databases/$(database)/documents/hazards/$(hazardId)/verifications/$(request.auth.uid))
+            ) ||
+            // Action: Original reporter edits title, description, or photoUrl while active
+            (
+              existing().reporterId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'photoUrl', 'updatedAt'])
+            )
+          ))
+        );
+
+      allow delete: if isValidId(hazardId) && (
+        isAdmin() ||
+        (isVerifiedUser() && existing().reporterId == request.auth.uid && existing().status == 'pending')
+      );
+
+      // Subcollection: per-user verification receipts (Master Gate + Atomicity)
+      match /verifications/{uid} {
+        allow get: if isValidId(hazardId) && isValidId(uid) && (isOwner(uid) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(hazardId)
+          && isValidId(uid)
+          && request.auth.uid == uid
+          && isValidVerification(incoming())
+          && incoming().uid == uid
+          && incoming().hazardId == hazardId
+          && isValidTimestamp(incoming().confirmedAt)
+          && exists(/databases/$(database)/documents/hazards/$(hazardId))
+          && get(/databases/$(database)/documents/hazards/$(hazardId)).data.status != 'fixed'
+          && getAfter(/databases/$(database)/documents/hazards/$(hazardId)).data.verificationCount
+             == get(/databases/$(database)/documents/hazards/$(hazardId)).data.verificationCount + 1;
+
+        allow update: if false;
+        allow delete: if isValidId(hazardId) && isValidId(uid) && isAdmin();
+      }
+    }
+
+    // Users collection (public non-PII profile + RBAC role)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin() && resource.data.role in ['user', 'contributor', 'admin'];
+
+      allow create: if isVerifiedUser()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidUserProfile(incoming())
+        && incoming().uid == uid
+        && (isAdmin() || incoming().role == 'user')
+        && incoming().reportsCount == 0
+        && incoming().verificationsCount == 0
+        && isValidTimestamp(incoming().joinedAt)
+        && isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isVerifiedUser()
+        && isValidId(uid)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().joinedAt == existing().joinedAt
+        && isValidTimestamp(incoming().updatedAt)
+        && (
+          isAdmin() ||
+          (
+            isOwner(uid)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'reportsCount', 'verificationsCount', 'updatedAt'])
+            && incoming().reportsCount >= existing().reportsCount
+            && incoming().reportsCount <= existing().reportsCount + 1
+            && incoming().verificationsCount >= existing().verificationsCount
+            && incoming().verificationsCount <= existing().verificationsCount + 1
+          )
+        );
+
+      allow delete: if isValidId(uid) && isAdmin();
+
+      // Isolated PII subcollection
+      match /private/{docId} {
+        allow get: if isValidId(uid) && isValidId(docId) && (isOwner(uid) || isAdmin());
+        allow list: if isValidId(uid) && (isOwner(uid) || isAdmin()) && resource.data.uid == uid;
+        allow create: if isVerifiedUser()
+          && isValidId(uid)
+          && isValidId(docId)
+          && isOwner(uid)
+          && isValidUserPrivate(incoming())
+          && incoming().uid == uid
+          && isValidTimestamp(incoming().updatedAt);
+        allow update: if isVerifiedUser()
+          && isValidId(uid)
+          && isValidId(docId)
+          && (isOwner(uid) || isAdmin())
+          && isValidUserPrivate(incoming())
+          && incoming().uid == existing().uid
+          && isValidTimestamp(incoming().updatedAt);
+        allow delete: if isValidId(uid) && isValidId(docId) && isAdmin();
+      }
+    }
+
+    // Admin allowlist collection
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin() && resource.data.uid is string;
+      allow create, update: if isAdmin() && isValidId(uid) && isValidAdminMarker(incoming()) && incoming().uid == uid && isValidTimestamp(incoming().grantedAt);
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+  }
+}

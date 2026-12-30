@@ -1,0 +1,6 @@
+{
+  "name": "RoadGuard",
+  "description": "AI-Based Smart Road Monitoring, Hazard Detection & Real-Time Driver Alert System with Live Map, Voice Alerts, Community Verification, and Admin Analytics.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
